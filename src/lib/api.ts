@@ -78,7 +78,39 @@ export const api = {
     request<T>(path, { method: "POST", body, ...opts }),
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: "PATCH", body }),
   del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
-  uploadUrl: (path: string) => `${API_URL}${path}`
+  uploadUrl: (path: string) => `${API_URL}${path}`,
+  // Fetches a binary/text file (PDF, CSV, …) with the auth header attached,
+  // then triggers a browser download. Needed because plain <a href> links
+  // can't carry an Authorization header, and these admin export endpoints
+  // require one.
+  async downloadFile(path: string, fallbackFilename: string): Promise<void> {
+    const token = getToken();
+    const res = await fetch(`${API_URL}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined
+    });
+    if (!res.ok) {
+      let message = res.statusText || "Download failed";
+      try {
+        const data = await res.json();
+        message = data?.message || message;
+      } catch {
+        // response wasn't JSON — keep the default message
+      }
+      throw new ApiRequestError(message, res.status);
+    }
+    const disposition = res.headers.get("content-disposition") || "";
+    const match = disposition.match(/filename="?([^"]+)"?/);
+    const filename = match?.[1] || fallbackFilename;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
 };
 
 export { API_URL };

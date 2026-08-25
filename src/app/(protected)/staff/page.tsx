@@ -1,23 +1,35 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Search } from "lucide-react";
 import { api, ApiRequestError } from "@/lib/api";
 import type { StaffRole, StaffUser } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 import { Button, Card, EmptyState, ErrorBanner, Input, Label, Modal, PageHeader, Select, Spinner, Table, Td, Th } from "@/components/ui";
 import Badge from "@/components/Badge";
 import { useAuth } from "@/lib/auth-context";
+import { useToast } from "@/components/Toast";
+import { useConfirm } from "@/components/ConfirmDialog";
 
 const ROLES: StaffRole[] = ["admin", "manager", "waiter", "kitchen"];
 
 export default function StaffPage() {
   const { user } = useAuth();
+  const { show } = useToast();
+  const confirm = useConfirm();
   const [staff, setStaff] = useState<StaffUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", role: "waiter" as StaffRole });
+
+  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [editingStaff, setEditingStaff] = useState<StaffUser | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", phone: "", role: "waiter" as StaffRole });
+  const [editSaving, setEditSaving] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -36,6 +48,15 @@ export default function StaffPage() {
     load();
   }, []);
 
+  const visibleStaff = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return staff.filter((s) => {
+      if (roleFilter && s.role !== roleFilter) return false;
+      if (!q) return true;
+      return s.name.toLowerCase().includes(q) || s.email.toLowerCase().includes(q);
+    });
+  }, [staff, search, roleFilter]);
+
   async function createStaff(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -45,10 +66,42 @@ export default function StaffPage() {
       setStaff((prev) => [created, ...prev]);
       setModalOpen(false);
       setForm({ name: "", email: "", phone: "", password: "", role: "waiter" });
+      show(`${created.name} added to staff`);
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "Failed to create staff member");
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to create staff member";
+      setError(msg);
+      show(msg, "error");
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openEditStaff(member: StaffUser) {
+    setEditingStaff(member);
+    setEditForm({ name: member.name, phone: member.phone || "", role: member.role });
+    setEditModalOpen(true);
+  }
+
+  async function saveStaffEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editingStaff) return;
+    setEditSaving(true);
+    setError("");
+    try {
+      const updated = await api.patch<StaffUser>(`/api/admin/staff/${editingStaff.id}`, {
+        name: editForm.name,
+        phone: editForm.phone || undefined,
+        role: editForm.role
+      });
+      setStaff((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setEditModalOpen(false);
+      show("Staff member updated");
+    } catch (err) {
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to update staff member";
+      setError(msg);
+      show(msg, "error");
+    } finally {
+      setEditSaving(false);
     }
   }
 
@@ -56,18 +109,30 @@ export default function StaffPage() {
     try {
       const updated = await api.patch<StaffUser>(`/api/admin/staff/${member.id}`, { isActive: !member.is_active });
       setStaff((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      show(updated.is_active ? `${updated.name} activated` : `${updated.name} deactivated`, "info");
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "Failed to update staff member");
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to update staff member";
+      setError(msg);
+      show(msg, "error");
     }
   }
 
   async function removeStaff(member: StaffUser) {
-    if (!confirm(`Remove ${member.name}?`)) return;
+    const ok = await confirm({
+      title: "Remove staff member",
+      message: `Remove ${member.name}? They will lose access immediately. This cannot be undone.`,
+      confirmLabel: "Remove",
+      danger: true
+    });
+    if (!ok) return;
     try {
       await api.del(`/api/admin/staff/${member.id}`);
       setStaff((prev) => prev.filter((s) => s.id !== member.id));
+      show(`${member.name} removed`);
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "Failed to remove staff member");
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to remove staff member";
+      setError(msg);
+      show(msg, "error");
     }
   }
 
@@ -77,15 +142,35 @@ export default function StaffPage() {
     <div className="space-y-6">
       <PageHeader
         title="Staff"
-        subtitle={`${staff.length} team members`}
+        subtitle={`${visibleStaff.length} of ${staff.length} team members`}
         action={<Button onClick={() => setModalOpen(true)}>+ Staff member</Button>}
       />
 
       {error && <ErrorBanner message={error} />}
 
+      <div className="flex flex-wrap gap-2">
+        <div className="relative w-64">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search name or email…"
+            className="pl-8"
+          />
+        </div>
+        <Select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="w-40">
+          <option value="">All roles</option>
+          {ROLES.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </Select>
+      </div>
+
       <Card>
-        {staff.length === 0 ? (
-          <EmptyState message="No staff members yet" />
+        {visibleStaff.length === 0 ? (
+          <EmptyState message={staff.length === 0 ? "No staff members yet" : "No staff match your filters"} />
         ) : (
           <Table>
             <thead>
@@ -99,7 +184,7 @@ export default function StaffPage() {
               </tr>
             </thead>
             <tbody>
-              {staff.map((member) => (
+              {visibleStaff.map((member) => (
                 <tr key={member.id} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/60">
                   <Td className="font-medium text-gray-900">{member.name}</Td>
                   <Td className="text-gray-500">{member.email}</Td>
@@ -111,9 +196,14 @@ export default function StaffPage() {
                   </Td>
                   <Td className="text-gray-500">{formatDate(member.created_at)}</Td>
                   <Td right>
-                    <Button variant="danger" onClick={() => removeStaff(member)} disabled={member.id === user?.id}>
-                      Remove
-                    </Button>
+                    <div className="flex justify-end gap-2">
+                      <Button variant="secondary" onClick={() => openEditStaff(member)}>
+                        Edit
+                      </Button>
+                      <Button variant="danger" onClick={() => removeStaff(member)} disabled={member.id === user?.id}>
+                        Remove
+                      </Button>
+                    </div>
                   </Td>
                 </tr>
               ))}
@@ -163,6 +253,44 @@ export default function StaffPage() {
           </div>
           <Button type="submit" className="w-full" loading={saving}>
             Add staff member
+          </Button>
+        </form>
+      </Modal>
+
+      <Modal open={editModalOpen} onClose={() => setEditModalOpen(false)} title={`Edit ${editingStaff?.name || "staff member"}`}>
+        <form onSubmit={saveStaffEdit} className="space-y-4">
+          <div>
+            <Label>Full name</Label>
+            <Input
+              value={editForm.name}
+              onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))}
+              required
+              autoFocus
+            />
+          </div>
+          <div>
+            <Label>Phone</Label>
+            <Input value={editForm.phone} onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))} />
+          </div>
+          <div>
+            <Label>Role</Label>
+            <Select
+              value={editForm.role}
+              onChange={(e) => setEditForm((f) => ({ ...f, role: e.target.value as StaffRole }))}
+              disabled={editingStaff?.id === user?.id}
+            >
+              {ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </Select>
+            {editingStaff?.id === user?.id && (
+              <p className="mt-1 text-xs text-gray-400">You can’t change your own role.</p>
+            )}
+          </div>
+          <Button type="submit" className="w-full" loading={editSaving}>
+            Save changes
           </Button>
         </form>
       </Modal>

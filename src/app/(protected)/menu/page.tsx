@@ -1,19 +1,24 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { api, ApiRequestError } from "@/lib/api";
 import type { Category, MenuItem } from "@/lib/types";
 import { formatCurrency } from "@/lib/format";
 import { Button, Card, EmptyState, ErrorBanner, Input, Label, Modal, PageHeader, Select, Spinner, Table, Td, Th } from "@/components/ui";
-import { Circle } from "lucide-react";
+import { Circle, Search } from "lucide-react";
 import Badge from "@/components/Badge";
+import { useToast } from "@/components/Toast";
+import { useConfirm } from "@/components/ConfirmDialog";
 
 export default function MenuPage() {
+  const { show } = useToast();
+  const confirm = useConfirm();
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [activeCategory, setActiveCategory] = useState<string | "all">("all");
+  const [search, setSearch] = useState("");
 
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [categoryName, setCategoryName] = useState("");
@@ -22,6 +27,9 @@ export default function MenuPage() {
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [form, setForm] = useState({ name: "", price: "", description: "", categoryId: "", isVeg: true });
   const [saving, setSaving] = useState(false);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -52,8 +60,11 @@ export default function MenuPage() {
       setCategories((prev) => [...prev, cat]);
       setCategoryModalOpen(false);
       setCategoryName("");
+      show(`Category "${cat.name}" created`);
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "Failed to create category");
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to create category";
+      setError(msg);
+      show(msg, "error");
     } finally {
       setSaving(false);
     }
@@ -62,6 +73,8 @@ export default function MenuPage() {
   function openNewItem() {
     setEditingItem(null);
     setForm({ name: "", price: "", description: "", categoryId: "", isVeg: true });
+    setImageFile(null);
+    setImagePreview(null);
     setItemModalOpen(true);
   }
 
@@ -74,7 +87,31 @@ export default function MenuPage() {
       categoryId: item.category_id || "",
       isVeg: item.is_veg
     });
+    setImageFile(null);
+    setImagePreview(item.image_url ? `${api.uploadUrl(item.image_url)}` : null);
     setItemModalOpen(true);
+  }
+
+  function onPickImage(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
+  }
+
+  async function uploadImageFor(itemId: string) {
+    if (!imageFile) return;
+    setUploadingImage(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", imageFile);
+      const updated = await api.post<MenuItem>(`/api/admin/menu-items/${itemId}/image`, fd, { isForm: true });
+      setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : "Failed to upload image");
+    } finally {
+      setUploadingImage(false);
+    }
   }
 
   async function saveItem(e: FormEvent) {
@@ -89,16 +126,23 @@ export default function MenuPage() {
       isVeg: form.isVeg
     };
     try {
+      let itemId: string;
       if (editingItem) {
         const updated = await api.patch<MenuItem>(`/api/admin/menu-items/${editingItem.id}`, payload);
         setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+        itemId = updated.id;
       } else {
         const created = await api.post<MenuItem>("/api/admin/menu-items", payload);
         setItems((prev) => [...prev, created]);
+        itemId = created.id;
       }
+      if (imageFile) await uploadImageFor(itemId);
       setItemModalOpen(false);
+      show(editingItem ? "Item updated" : "Item created");
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "Failed to save item");
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to save item";
+      setError(msg);
+      show(msg, "error");
     } finally {
       setSaving(false);
     }
@@ -110,22 +154,39 @@ export default function MenuPage() {
         isAvailable: !item.is_available
       });
       setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      show(updated.is_available ? `${updated.name} marked available` : `${updated.name} marked unavailable`, "info");
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "Failed to update availability");
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to update availability";
+      setError(msg);
+      show(msg, "error");
     }
   }
 
   async function deleteItem(item: MenuItem) {
-    if (!confirm(`Delete "${item.name}"? This cannot be undone.`)) return;
+    const ok = await confirm({
+      title: "Delete menu item",
+      message: `Delete "${item.name}"? This cannot be undone.`,
+      confirmLabel: "Delete",
+      danger: true
+    });
+    if (!ok) return;
     try {
       await api.del(`/api/admin/menu-items/${item.id}`);
       setItems((prev) => prev.filter((i) => i.id !== item.id));
+      show(`"${item.name}" deleted`);
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : "Failed to delete item");
+      const msg = err instanceof ApiRequestError ? err.message : "Failed to delete item";
+      setError(msg);
+      show(msg, "error");
     }
   }
 
-  const visibleItems = activeCategory === "all" ? items : items.filter((i) => i.category_id === activeCategory);
+  const visibleItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items
+      .filter((i) => activeCategory === "all" || i.category_id === activeCategory)
+      .filter((i) => !q || i.name.toLowerCase().includes(q) || i.description?.toLowerCase().includes(q));
+  }, [items, activeCategory, search]);
 
   if (loading) return <Spinner />;
 
@@ -133,7 +194,7 @@ export default function MenuPage() {
     <div className="space-y-6">
       <PageHeader
         title="Menu"
-        subtitle={`${items.length} items across ${categories.length} categories`}
+        subtitle={`${visibleItems.length} of ${items.length} items across ${categories.length} categories`}
         action={
           <div className="flex gap-2">
             <Button variant="secondary" onClick={() => setCategoryModalOpen(true)}>
@@ -146,7 +207,7 @@ export default function MenuPage() {
 
       {error && <ErrorBanner message={error} />}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => setActiveCategory("all")}
           className={`rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
@@ -170,15 +231,20 @@ export default function MenuPage() {
             {c.name}
           </button>
         ))}
+        <div className="relative ml-auto w-56">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search items…" className="pl-8" />
+        </div>
       </div>
 
       <Card>
         {visibleItems.length === 0 ? (
-          <EmptyState message="No menu items yet" />
+          <EmptyState message={items.length === 0 ? "No menu items yet" : "No items match your search"} />
         ) : (
           <Table>
             <thead>
               <tr className="border-b border-gray-100">
+                <Th>Image</Th>
                 <Th>Name</Th>
                 <Th>Price</Th>
                 <Th>Type</Th>
@@ -189,6 +255,18 @@ export default function MenuPage() {
             <tbody>
               {visibleItems.map((item) => (
                 <tr key={item.id} className="border-b border-gray-50 last:border-0 hover:bg-gray-50/60">
+                  <Td>
+                    {item.image_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={api.uploadUrl(item.image_url)}
+                        alt={item.name}
+                        className="h-10 w-10 rounded-lg object-cover border border-gray-100"
+                      />
+                    ) : (
+                      <div className="h-10 w-10 rounded-lg bg-gray-100" />
+                    )}
+                  </Td>
                   <Td>
                     <p className="font-medium text-gray-900">{item.name}</p>
                     {item.description && <p className="text-xs text-gray-400">{item.description}</p>}
@@ -280,7 +358,24 @@ export default function MenuPage() {
             />
             Vegetarian
           </label>
-          <Button type="submit" className="w-full" loading={saving}>
+          <div>
+            <Label>Photo</Label>
+            <div className="flex items-center gap-3">
+              {imagePreview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={imagePreview} alt="Preview" className="h-14 w-14 rounded-lg object-cover border border-gray-100" />
+              ) : (
+                <div className="h-14 w-14 rounded-lg bg-gray-100" />
+              )}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={onPickImage}
+                className="text-xs text-gray-500 file:mr-3 file:rounded-lg file:border file:border-gray-200 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-gray-700 hover:file:bg-gray-50"
+              />
+            </div>
+          </div>
+          <Button type="submit" className="w-full" loading={saving || uploadingImage}>
             {editingItem ? "Save changes" : "Create item"}
           </Button>
         </form>

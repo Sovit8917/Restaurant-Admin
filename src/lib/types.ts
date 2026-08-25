@@ -35,6 +35,9 @@ export interface Restaurant {
   tax_percent: number;
   service_charge_percent: number;
   is_open: boolean;
+  gstin?: string | null;
+  fssai_number?: string | null;
+  invoice_prefix?: string;
 }
 
 export interface RestaurantTable {
@@ -46,6 +49,7 @@ export interface RestaurantTable {
   status: "available" | "occupied" | "needs_cleaning" | "reserved";
   assigned_waiter_id?: string | null;
   assigned_waiter_name?: string | null;
+  occupied_seats?: number;
 }
 
 export interface Category {
@@ -147,16 +151,37 @@ export interface SalesReport {
   daily: { day: string; orders: number; revenue: number }[];
   topItems: { item_name: string; quantity_sold: number; revenue: number }[];
   paymentBreakdown: { payment_method: string; count: number; revenue: number }[];
+  summary: {
+    totalRevenue: number;
+    totalOrders: number;
+    avgOrderValue: number;
+    uniqueCustomers: number;
+    revenueGrowthPercent: number;
+    orderGrowthPercent: number;
+  };
 }
 
 export interface Customer {
   session_id: string;
   name: string | null;
   phone: string | null;
+  email?: string | null;
+  gst_number?: string | null;
+  billing_address?: string | null;
+  guest_count?: number;
   created_at: string;
+  last_order_at?: string | null;
   table_number: string;
   order_count: number;
   total_spent: number;
+  avg_order_value?: number;
+}
+
+export interface PaginatedCustomers {
+  data: Customer[];
+  page: number;
+  pageSize: number;
+  total: number;
 }
 
 export interface WaiterRequest {

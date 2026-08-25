@@ -36,7 +36,10 @@ export default function SettingsPage() {
         currency: restaurant.currency,
         taxPercent: Number(restaurant.tax_percent),
         serviceChargePercent: Number(restaurant.service_charge_percent),
-        isOpen: restaurant.is_open
+        isOpen: restaurant.is_open,
+        gstin: restaurant.gstin || "",
+        fssaiNumber: restaurant.fssai_number || "",
+        invoicePrefix: restaurant.invoice_prefix || "INV"
       });
       setRestaurant(updated);
       setSaved(true);
@@ -117,6 +120,43 @@ export default function SettingsPage() {
               />
             </div>
           </div>
+
+          <div className="border-t border-gray-100 pt-4">
+            <h3 className="mb-3 text-sm font-semibold text-gray-900">Tax invoice details</h3>
+            <p className="mb-3 text-xs text-gray-400">
+              Shown on printed bills. Add a GSTIN to switch bill PDFs from a plain receipt to a proper GST tax invoice
+              with CGST/SGST split automatically.
+            </p>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <Label>GSTIN</Label>
+                <Input
+                  value={restaurant.gstin || ""}
+                  disabled={readOnly}
+                  placeholder="22AAAAA0000A1Z5"
+                  onChange={(e) => setRestaurant({ ...restaurant, gstin: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>FSSAI number</Label>
+                <Input
+                  value={restaurant.fssai_number || ""}
+                  disabled={readOnly}
+                  onChange={(e) => setRestaurant({ ...restaurant, fssai_number: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Invoice prefix</Label>
+                <Input
+                  value={restaurant.invoice_prefix || ""}
+                  disabled={readOnly}
+                  placeholder="INV"
+                  onChange={(e) => setRestaurant({ ...restaurant, invoice_prefix: e.target.value })}
+                />
+              </div>
+            </div>
+          </div>
+
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input
               type="checkbox"

@@ -16,6 +16,7 @@ import {
   type LucideIcon
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useRealtimeStatus } from "@/lib/useRealtime";
 
 const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -31,6 +32,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean 
 export default function Sidebar() {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const status = useRealtimeStatus();
 
   return (
     <aside className="flex h-screen w-64 shrink-0 flex-col border-r border-gray-100 bg-white">
@@ -39,6 +41,20 @@ export default function Sidebar() {
           R
         </div>
         <span className="text-sm font-semibold text-gray-900">Restaurant Admin</span>
+      </div>
+
+      <div className="mx-3 mb-2 flex items-center gap-1.5 rounded-lg bg-gray-50 px-2.5 py-1.5">
+        <span
+          className={clsx(
+            "h-1.5 w-1.5 rounded-full",
+            status === "connected" && "bg-emerald-500",
+            status === "connecting" && "animate-pulse bg-amber-400",
+            status === "disconnected" && "bg-red-400"
+          )}
+        />
+        <span className="text-[11px] font-medium text-gray-500">
+          {status === "connected" ? "Live" : status === "connecting" ? "Connecting…" : "Reconnecting…"}
+        </span>
       </div>
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto px-3">
