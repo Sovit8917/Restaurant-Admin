@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
 import { api, ApiRequestError } from "@/lib/api";
-import type { StaffRole, StaffUser } from "@/lib/types";
+import type { RestaurantTable, StaffRole, StaffUser } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 import { Button, Card, EmptyState, ErrorBanner, Input, Label, Modal, PageHeader, Select, Spinner, Table, Td, Th } from "@/components/ui";
 import Badge from "@/components/Badge";
@@ -18,6 +18,7 @@ export default function StaffPage() {
   const { show } = useToast();
   const confirm = useConfirm();
   const [staff, setStaff] = useState<StaffUser[]>([]);
+  const [tables, setTables] = useState<RestaurantTable[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -35,8 +36,14 @@ export default function StaffPage() {
     setLoading(true);
     setError("");
     try {
-      const rows = await api.get<StaffUser[]>("/api/admin/staff");
+      const [rows, tableRows] = await Promise.all([
+        api.get<StaffUser[]>("/api/admin/staff"),
+        // Tables endpoint requires admin/manager; a non-manager viewing this
+        // page (if ever given access) just won't see the assignment column.
+        api.get<RestaurantTable[]>("/api/admin/tables").catch(() => [])
+      ]);
       setStaff(rows);
+      setTables(tableRows);
     } catch (err) {
       setError(err instanceof ApiRequestError ? err.message : "Failed to load staff");
     } finally {
@@ -56,6 +63,21 @@ export default function StaffPage() {
       return s.name.toLowerCase().includes(q) || s.email.toLowerCase().includes(q);
     });
   }, [staff, search, roleFilter]);
+
+  // A worker can have more than one table assigned (assigned_waiter_id lives
+  // on the table, one-to-many from the staff side) — there was previously no
+  // view anywhere that answered "which tables does this person have?", only
+  // the reverse (Tables page shows one waiter per table).
+  const tablesByWaiter = useMemo(() => {
+    const map = new Map<string, RestaurantTable[]>();
+    for (const t of tables) {
+      if (!t.assigned_waiter_id) continue;
+      const list = map.get(t.assigned_waiter_id) || [];
+      list.push(t);
+      map.set(t.assigned_waiter_id, list);
+    }
+    return map;
+  }, [tables]);
 
   async function createStaff(e: FormEvent) {
     e.preventDefault();
@@ -178,6 +200,7 @@ export default function StaffPage() {
                 <Th>Name</Th>
                 <Th>Email</Th>
                 <Th>Role</Th>
+                <Th>Assigned tables</Th>
                 <Th>Status</Th>
                 <Th>Joined</Th>
                 <Th right>Actions</Th>
@@ -189,6 +212,22 @@ export default function StaffPage() {
                   <Td className="font-medium text-gray-900">{member.name}</Td>
                   <Td className="text-gray-500">{member.email}</Td>
                   <Td className="capitalize">{member.role}</Td>
+                  <Td className="text-gray-500">
+                    {tablesByWaiter.has(member.id) ? (
+                      <div className="flex flex-wrap gap-1">
+                        {tablesByWaiter.get(member.id)!.map((t) => (
+                          <span
+                            key={t.id}
+                            className="inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700"
+                          >
+                            Table {t.table_number}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="text-gray-300">—</span>
+                    )}
+                  </Td>
                   <Td>
                     <button onClick={() => toggleActive(member)} disabled={member.id === user?.id}>
                       <Badge status={member.is_active ? "completed" : "cancelled"} label={member.is_active ? "active" : "inactive"} />

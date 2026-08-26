@@ -1,8 +1,14 @@
 // Thin fetch wrapper for the restaurant-backend API.
-// Base URL comes from NEXT_PUBLIC_API_URL (see .env.local.example).
+//
+// The staff JWT is never held in browser JS (no localStorage, no JS-readable
+// cookie) — it lives only in an httpOnly cookie set by /api/auth/login.
+// Every call here goes to our own Next.js server (`/api/proxy/...`), which
+// reads that cookie and attaches it as a Bearer header before forwarding to
+// the real backend. This means an XSS bug in the admin panel can no longer
+// walk off with a staff session token the way reading localStorage would
+// have allowed. See src/app/api/proxy/[...path]/route.ts.
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
-const TOKEN_KEY = "admin_token";
 
 export class ApiRequestError extends Error {
   status: number;
@@ -15,21 +21,6 @@ export class ApiRequestError extends Error {
   }
 }
 
-export function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_KEY);
-}
-
-export function setToken(token: string) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(TOKEN_KEY, token);
-}
-
-export function clearToken() {
-  if (typeof window === "undefined") return;
-  window.localStorage.removeItem(TOKEN_KEY);
-}
-
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
   body?: unknown;
@@ -38,20 +29,18 @@ interface RequestOptions {
 }
 
 async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const { method = "GET", body, isForm = false, skipAuth = false } = opts;
+  const { method = "GET", body, isForm = false } = opts;
 
   const headers: Record<string, string> = {};
   if (!isForm) headers["Content-Type"] = "application/json";
 
-  if (!skipAuth) {
-    const token = getToken();
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const res = await fetch(`${API_URL}${path}`, {
+  const res = await fetch(`/api/proxy${path}`, {
     method,
     headers,
     body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
+    // Same-origin request to our own Next server — the httpOnly session
+    // cookie rides along automatically; this just makes that explicit.
+    credentials: "same-origin",
     cache: "no-store"
   });
 
@@ -62,8 +51,7 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 
   if (!res.ok) {
     const message = (isJson && (data as { message?: string })?.message) || res.statusText || "Request failed";
-    if (res.status === 401 && !skipAuth && typeof window !== "undefined") {
-      clearToken();
+    if (res.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
       window.location.href = "/login";
     }
     throw new ApiRequestError(message, res.status, isJson ? (data as { details?: unknown }).details : undefined);
@@ -78,16 +66,13 @@ export const api = {
     request<T>(path, { method: "POST", body, ...opts }),
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: "PATCH", body }),
   del: <T>(path: string) => request<T>(path, { method: "DELETE" }),
+  // Public static asset (uploaded menu images) — served unauthenticated
+  // straight off the backend, so this can bypass the proxy.
   uploadUrl: (path: string) => `${API_URL}${path}`,
-  // Fetches a binary/text file (PDF, CSV, …) with the auth header attached,
-  // then triggers a browser download. Needed because plain <a href> links
-  // can't carry an Authorization header, and these admin export endpoints
-  // require one.
+  // Fetches a binary/text file (PDF, CSV, …) through the proxy (so the auth
+  // cookie is applied) and triggers a browser download.
   async downloadFile(path: string, fallbackFilename: string): Promise<void> {
-    const token = getToken();
-    const res = await fetch(`${API_URL}${path}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined
-    });
+    const res = await fetch(`/api/proxy${path}`, { credentials: "same-origin", cache: "no-store" });
     if (!res.ok) {
       let message = res.statusText || "Download failed";
       try {

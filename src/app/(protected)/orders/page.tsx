@@ -41,6 +41,7 @@ export default function OrdersPage() {
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<Order | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [markingPaid, setMarkingPaid] = useState(false);
   const pageSize = 20;
 
   async function load() {
@@ -64,6 +65,33 @@ export default function OrdersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, statusFilter]);
 
+  // Without this, a new order placed by a customer never appeared here
+  // until someone manually reloaded or flipped pages — easy to mistake for
+  // "orders aren't showing up". Only reacts when looking at the natural
+  // "newest first, no filter" view (page 1, no status filter); otherwise a
+  // live insert would silently violate whatever filter/sort is active.
+  useRealtimeEvent<Order>("order:new", (payload) => {
+    if (page !== 1 || statusFilter) return;
+    setOrders((prev) => (prev.some((o) => o.id === payload.id) ? prev : [payload, ...prev].slice(0, pageSize)));
+    setTotal((prev) => prev + 1);
+  });
+
+  // Status/payment changes should always reflect immediately regardless of
+  // which page/filter is active, as long as the order is currently visible.
+  useRealtimeEvent<Order>("order:status", (payload) => {
+    setOrders((prev) => prev.map((o) => (o.id === payload.id ? { ...o, ...payload } : o)));
+    setSelected((prev) => (prev && prev.id === payload.id ? { ...prev, ...payload } : prev));
+  });
+
+  useRealtimeEvent<{ order_id: string; status: string }>("payment:status", (payload) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.id === payload.order_id ? { ...o, payment_status: payload.status as Order["payment_status"] } : o))
+    );
+    setSelected((prev) =>
+      prev && prev.id === payload.order_id ? { ...prev, payment_status: payload.status as Order["payment_status"] } : prev
+    );
+  });
+
   async function updateStatus(order: Order, status: OrderStatus) {
     setUpdating(true);
     try {
@@ -74,6 +102,24 @@ export default function OrdersPage() {
       setError(err instanceof ApiRequestError ? err.message : "Failed to update order status");
     } finally {
       setUpdating(false);
+    }
+  }
+
+  // There was previously no way anywhere in the admin app to actually confirm
+  // a cash/card/UPI payment as received — staff could see "payment: pending"
+  // forever even after collecting cash at the table. This calls the backend's
+  // mark-paid endpoint directly against the order.
+  async function markPaid(order: Order) {
+    setMarkingPaid(true);
+    try {
+      await api.patch(`/api/staff/orders/${order.id}/mark-paid`, {});
+      const refreshed = { ...order, payment_status: 'paid' as const };
+      setOrders((prev) => prev.map((o) => (o.id === order.id ? refreshed : o)));
+      setSelected((prev) => (prev && prev.id === order.id ? refreshed : prev));
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : "Failed to mark payment as paid");
+    } finally {
+      setMarkingPaid(false);
     }
   }
 
@@ -174,7 +220,7 @@ export default function OrdersPage() {
               </div>
               <div>
                 <p className="text-gray-400">Tax</p>
-                <p className="font-medium">{formatCurrency(selected.tax)}</p>
+                <p className="font-medium">{formatCurrency(selected.tax_amount)}</p>
               </div>
               <div>
                 <p className="text-gray-400">Service charge</p>
@@ -185,6 +231,15 @@ export default function OrdersPage() {
                 <p className="font-semibold">{formatCurrency(selected.total)}</p>
               </div>
             </div>
+
+            {(selected.payment_status === "pending" || selected.payment_status === "failed") && (
+              <div>
+                <p className="mb-2 text-xs font-medium text-gray-500">Payment</p>
+                <Button variant="secondary" loading={markingPaid} onClick={() => markPaid(selected)}>
+                  Mark {selected.payment_method ? selected.payment_method.toUpperCase() : "payment"} as paid
+                </Button>
+              </div>
+            )}
 
             {(TRANSITIONS[selected.status] ?? []).length > 0 && (
               <div>

@@ -121,11 +121,13 @@ export interface Order {
   table_id: string;
   table_number?: string;
   status: OrderStatus;
-  payment_status: "pending" | "paid" | "failed" | "refunded";
+  payment_status: "pending" | "paid" | "failed" | "refund_pending" | "refunded";
   payment_method?: string | null;
   subtotal: number;
-  tax: number;
+  tax_amount: number;
   service_charge: number;
+  discount?: number;
+  tip_amount?: number;
   total: number;
   created_at: string;
   items?: OrderItem[];
@@ -196,4 +198,69 @@ export interface ApiError {
   error: string;
   message: string;
   details?: unknown;
+}
+
+// ---- Feedback ----
+export interface OrderFeedback {
+  id: string;
+  order_id: string;
+  order_number: string;
+  table_number?: string | null;
+  waiter_id?: string | null;
+  waiter_name?: string | null;
+  overall_rating: number;
+  service_rating: number | null;
+  food_rating: number | null;
+  ambience_rating: number | null;
+  comment: string | null;
+  created_at: string;
+}
+
+export interface PaginatedFeedback {
+  data: OrderFeedback[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface MenuItemFeedback {
+  id: string;
+  order_id: string;
+  order_number: string;
+  menu_item_id: string | null;
+  menu_item_name: string | null;
+  rating: number;
+  comment: string | null;
+  created_at: string;
+}
+
+export interface PaginatedMenuItemFeedback {
+  data: MenuItemFeedback[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
+export interface FeedbackSummary {
+  overall: {
+    total: number;
+    avg_overall: number | null;
+    avg_service: number | null;
+    avg_food: number | null;
+    avg_ambience: number | null;
+  };
+  byWaiter: {
+    waiter_id: string;
+    waiter_name: string;
+    feedback_count: number;
+    avg_service_rating: number | null;
+    avg_overall_rating: number | null;
+  }[];
+  byMenuItem: {
+    menu_item_id: string;
+    menu_item_name: string;
+    feedback_count: number;
+    avg_rating: number | null;
+  }[];
+  ratingDistribution: { overall_rating: number; count: number }[];
 }

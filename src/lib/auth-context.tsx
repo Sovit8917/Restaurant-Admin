@@ -2,8 +2,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, clearToken, getToken, setToken, ApiRequestError } from "./api";
-import type { LoginResponse, StaffUser } from "./types";
+import { ApiRequestError } from "./api";
+import type { StaffUser } from "./types";
+
+// Auth state here is driven entirely by our own Next.js BFF routes
+// (/api/auth/login, /api/auth/logout, /api/auth/me) — none of them ever
+// hand the staff JWT to this client code. The cookie that carries it is
+// httpOnly, so there's nothing for this context to read or store; it just
+// asks the server "am I logged in, and as whom".
 
 interface AuthContextValue {
   user: StaffUser | null;
@@ -21,17 +27,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   const refreshUser = useCallback(async () => {
-    const token = getToken();
-    if (!token) {
-      setUser(null);
-      setLoading(false);
-      return;
-    }
     try {
-      const me = await api.get<StaffUser>("/api/auth/staff/me");
-      setUser(me);
+      const res = await fetch("/api/auth/me", { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) {
+        setUser(null);
+        return;
+      }
+      setUser(await res.json());
     } catch {
-      clearToken();
       setUser(null);
     } finally {
       setLoading(false);
@@ -45,24 +48,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(
     async (email: string, password: string) => {
-      const res = await api.post<LoginResponse>("/api/auth/staff/login", { email, password }, { skipAuth: true });
-      if (!["admin", "manager"].includes(res.user.role)) {
-        throw new ApiRequestError(
-          "This account does not have admin panel access. Only admin/manager roles may sign in here.",
-          403
-        );
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ email, password })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new ApiRequestError(data?.message || "Invalid credentials", res.status);
       }
-      setToken(res.token);
-      await refreshUser();
+      setUser(data.user);
       router.push("/dashboard");
     },
-    [refreshUser, router]
+    [router]
   );
 
   const logout = useCallback(() => {
-    clearToken();
-    setUser(null);
-    router.push("/login");
+    fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).finally(() => {
+      setUser(null);
+      router.push("/login");
+    });
   }, [router]);
 
   return (

@@ -13,6 +13,7 @@ import {
   BarChart3,
   Settings,
   LogOut,
+  Star,
   type LucideIcon
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -24,6 +25,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; adminOnly?: boolean 
   { href: "/menu", label: "Menu", icon: UtensilsCrossed },
   { href: "/tables", label: "Tables", icon: Armchair },
   { href: "/customers", label: "Customers", icon: Users },
+  { href: "/feedback", label: "Feedback", icon: Star },
   { href: "/staff", label: "Staff", icon: ChefHat, adminOnly: true },
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings, adminOnly: true }

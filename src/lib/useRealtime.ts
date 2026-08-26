@@ -6,7 +6,7 @@
 // react to the same socket without opening multiple connections.
 
 import { useEffect, useRef, useState } from "react";
-import { API_URL, getToken } from "./api";
+import { API_URL } from "./api";
 
 type RealtimeEvent = { event: string; payload: unknown; ts: string };
 type Listener = (payload: unknown) => void;
@@ -19,17 +19,34 @@ class RealtimeHub {
   private reconnectDelay = 1000;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private manuallyClosed = false;
+  private connecting = false;
 
   connect() {
-    if (this.socket || typeof window === "undefined") return;
-    const token = getToken();
-    if (!token) return;
-
-    this.manuallyClosed = false;
-    const wsUrl = API_URL.replace(/^http/, "ws");
-    const socket = new WebSocket(`${wsUrl}/ws/staff?token=${encodeURIComponent(token)}`);
-    this.socket = socket;
+    if (this.socket || this.connecting || typeof window === "undefined") return;
+    this.connecting = true;
     this.setStatus("connecting");
+
+    // The staff JWT lives in an httpOnly cookie the client can't read; this
+    // hands us a short-lived copy of it purely so the native WebSocket API
+    // (which can't send an Authorization header on the handshake) can
+    // authenticate, matching the backend's ?token= query-param scheme.
+    fetch("/api/auth/ws-token", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then(({ token }: { token: string }) => {
+        this.connecting = false;
+        if (this.manuallyClosed) return;
+        const wsUrl = API_URL.replace(/^http/, "ws");
+        const socket = new WebSocket(`${wsUrl}/ws/staff?token=${encodeURIComponent(token)}`);
+        this.attach(socket);
+      })
+      .catch(() => {
+        this.connecting = false;
+        this.setStatus("disconnected");
+      });
+  }
+
+  private attach(socket: WebSocket) {
+    this.socket = socket;
 
     socket.onopen = () => {
       this.reconnectDelay = 1000;

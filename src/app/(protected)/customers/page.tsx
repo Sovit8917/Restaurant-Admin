@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, FileText, Search, Users } from "lucide-react";
+import { Bell, Download, FileText, Search, Users } from "lucide-react";
 import { api, ApiRequestError } from "@/lib/api";
 import type { PaginatedCustomers } from "@/lib/types";
 import { formatCurrency, formatDate } from "@/lib/format";
-import { Button, Card, EmptyState, ErrorBanner, Input, PageHeader, Select, Table, Td, Th } from "@/components/ui";
+import { Button, Card, EmptyState, ErrorBanner, Input, Modal, PageHeader, Select, Table, Td, Th } from "@/components/ui";
 import { useToast } from "@/components/Toast";
 
 const SORT_OPTIONS = [
@@ -37,6 +37,9 @@ export default function CustomersPage() {
   const [page, setPage] = useState(1);
   const [exporting, setExporting] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [notifyTarget, setNotifyTarget] = useState<{ id: string; name: string; phone: string | null } | null>(null);
+  const [notifyMessage, setNotifyMessage] = useState("");
+  const [sending, setSending] = useState(false);
   const pageSize = 25;
 
   useEffect(() => {
@@ -78,6 +81,24 @@ export default function CustomersPage() {
       show(err instanceof ApiRequestError ? err.message : "No bill available for this customer yet", "error");
     } finally {
       setDownloadingId(null);
+    }
+  }
+
+  async function sendNotification() {
+    if (!notifyTarget || !notifyMessage.trim()) return;
+    setSending(true);
+    try {
+      await api.post(`/api/admin/customers/${notifyTarget.id}/notify`, { message: notifyMessage.trim() });
+      show(
+        notifyTarget.phone ? `Sent to ${notifyTarget.name || "guest"} (${notifyTarget.phone})` : `Sent to ${notifyTarget.name || "guest"}'s table`,
+        "success"
+      );
+      setNotifyTarget(null);
+      setNotifyMessage("");
+    } catch (err) {
+      show(err instanceof ApiRequestError ? err.message : "Failed to send notification", "error");
+    } finally {
+      setSending(false);
     }
   }
 
@@ -141,6 +162,7 @@ export default function CustomersPage() {
                 <Th>Total spent</Th>
                 <Th>First seen</Th>
                 <Th right>Bill</Th>
+                <Th right>Notify</Th>
               </tr>
             </thead>
             <tbody>
@@ -164,6 +186,7 @@ export default function CustomersPage() {
                 <Th>Total spent</Th>
                 <Th>First seen</Th>
                 <Th right>Bill</Th>
+                <Th right>Notify</Th>
               </tr>
             </thead>
             <tbody>
@@ -191,6 +214,15 @@ export default function CustomersPage() {
                       <span className="text-gray-300">—</span>
                     )}
                   </Td>
+                  <Td right>
+                    <Button
+                      variant="secondary"
+                      onClick={() => setNotifyTarget({ id: c.session_id, name: c.name || "", phone: c.phone || null })}
+                      title={c.phone ? "Send SMS to this customer" : "No phone on file — will only reach an open browser tab"}
+                    >
+                      <Bell size={14} />
+                    </Button>
+                  </Td>
                 </tr>
               ))}
             </tbody>
@@ -211,6 +243,35 @@ export default function CustomersPage() {
           </Button>
         </div>
       )}
+
+      <Modal open={notifyTarget !== null} onClose={() => setNotifyTarget(null)} title={`Notify ${notifyTarget?.name || "guest"}`}>
+        <div className="space-y-4">
+          <p className="text-sm text-gray-500">
+            {notifyTarget?.phone
+              ? <>Sent by SMS to <span className="font-medium text-gray-700">{notifyTarget.phone}</span>, and as an in-app toast if their session is still open.</>
+              : "No phone number on file for this guest — this will only show as an in-app toast if their session/browser tab is still open."}
+          </p>
+          <textarea
+            value={notifyMessage}
+            onChange={(e) => setNotifyMessage(e.target.value)}
+            maxLength={480}
+            rows={4}
+            placeholder="e.g. Your table is ready! or Thanks for visiting — enjoy 10% off your next order with code THANKS10"
+            className="w-full rounded-lg border border-gray-200 p-3 text-sm text-gray-900 placeholder:text-gray-400 focus:border-gray-400 focus:outline-none"
+          />
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-gray-400">{notifyMessage.length}/480</span>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setNotifyTarget(null)}>
+                Cancel
+              </Button>
+              <Button onClick={sendNotification} loading={sending} disabled={!notifyMessage.trim()}>
+                Send
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
