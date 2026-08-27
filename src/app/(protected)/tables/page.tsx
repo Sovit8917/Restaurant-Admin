@@ -8,6 +8,7 @@ import type { RestaurantTable, StaffUser } from "@/lib/types";
 import { Button, Card, EmptyState, ErrorBanner, Input, Label, Modal, PageHeader, Select, Spinner, Table, Td, Th } from "@/components/ui";
 import Badge from "@/components/Badge";
 import TableQrModal, { tableQrUrl } from "@/components/TableQrModal";
+import PartiesModal from "@/components/PartiesModal";
 import { useToast } from "@/components/Toast";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useRealtimeEvent } from "@/lib/useRealtime";
@@ -25,6 +26,7 @@ export default function TablesPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ tableNumber: "", seats: "4" });
   const [qrTable, setQrTable] = useState<RestaurantTable | null>(null);
+  const [partiesTable, setPartiesTable] = useState<RestaurantTable | null>(null);
 
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [editingTable, setEditingTable] = useState<RestaurantTable | null>(null);
@@ -54,11 +56,26 @@ export default function TablesPage() {
     load();
   }, []);
 
-  // Live: table occupancy changes when a guest scans a QR / party size updates
-  useRealtimeEvent<{ tableId: string; guestCount: number }>("table:occupied", (payload) => {
-    setTables((prev) =>
-      prev.map((t) => (t.id === payload.tableId ? { ...t, occupied_seats: payload.guestCount, status: "occupied" } : t))
-    );
+  // Live: a party sits down / updates its count / checks out at a table.
+  // A table can hold several independent parties at once, so the badge
+  // reflects the combined occupied-seat total the backend reports.
+  useRealtimeEvent<{ tableId: string; occupiedSeats?: number; guestCount?: number }>(
+    "table:party-seated",
+    (payload) => {
+      setTables((prev) =>
+        prev.map((t) =>
+          t.id === payload.tableId
+            ? { ...t, occupied_seats: payload.occupiedSeats ?? t.occupied_seats, status: "occupied" }
+            : t
+        )
+      );
+    }
+  );
+  useRealtimeEvent<{ tableId: string; guestCount: number }>("table:party-updated", () => {
+    load();
+  });
+  useRealtimeEvent<{ tableId: string; tableStillOccupied: boolean }>("table:party-closed", () => {
+    load();
   });
 
   // Live: waiter (re)assigned to a table from any admin session
@@ -238,16 +255,22 @@ export default function TablesPage() {
                   <Td>{t.seats}</Td>
                   <Td>
                     {t.occupied_seats ? (
-                      <span
-                        className={`text-sm font-medium ${
-                          t.occupied_seats > t.seats ? "text-red-600" : "text-gray-700"
-                        }`}
+                      <button
+                        onClick={() => setPartiesTable(t)}
+                        className="text-left hover:underline decoration-dotted"
+                        title="View active parties at this table"
                       >
-                        {t.occupied_seats}/{t.seats}
-                        {t.occupied_seats > t.seats && (
-                          <span className="ml-1 text-xs font-normal text-red-500">over capacity</span>
-                        )}
-                      </span>
+                        <span
+                          className={`text-sm font-medium ${
+                            t.occupied_seats > t.seats ? "text-red-600" : "text-gray-700"
+                          }`}
+                        >
+                          {t.occupied_seats}/{t.seats}
+                          {t.occupied_seats > t.seats && (
+                            <span className="ml-1 text-xs font-normal text-red-500">over capacity</span>
+                          )}
+                        </span>
+                      </button>
                     ) : (
                       <span className="text-sm text-gray-400">—</span>
                     )}
@@ -345,6 +368,7 @@ export default function TablesPage() {
       </Modal>
 
       <TableQrModal table={qrTable} open={!!qrTable} onClose={() => setQrTable(null)} />
+      <PartiesModal table={partiesTable} open={!!partiesTable} onClose={() => setPartiesTable(null)} />
     </div>
   );
 }

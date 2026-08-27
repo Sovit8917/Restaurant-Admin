@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useRef, useState } from "react";
 import { api, ApiRequestError } from "@/lib/api";
 import type { Restaurant } from "@/lib/types";
 import { Button, Card, ErrorBanner, Input, Label, PageHeader, SuccessBanner, Spinner } from "@/components/ui";
@@ -13,6 +13,9 @@ export default function SettingsPage() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [qrUploading, setQrUploading] = useState(false);
+  const [qrError, setQrError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     api
@@ -39,7 +42,8 @@ export default function SettingsPage() {
         isOpen: restaurant.is_open,
         gstin: restaurant.gstin || "",
         fssaiNumber: restaurant.fssai_number || "",
-        invoicePrefix: restaurant.invoice_prefix || "INV"
+        invoicePrefix: restaurant.invoice_prefix || "INV",
+        upiId: restaurant.upi_id || ""
       });
       setRestaurant(updated);
       setSaved(true);
@@ -54,6 +58,38 @@ export default function SettingsPage() {
   if (!restaurant) return <ErrorBanner message={error || "Restaurant not found"} />;
 
   const readOnly = user?.role !== "admin";
+
+  async function onPickQr(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !restaurant) return;
+    setQrUploading(true);
+    setQrError("");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const updated = await api.post<Restaurant>("/api/admin/settings/payment-qr", fd, { isForm: true });
+      setRestaurant(updated);
+    } catch (err) {
+      setQrError(err instanceof ApiRequestError ? err.message : "Failed to upload QR code");
+    } finally {
+      setQrUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  async function removeQr() {
+    if (!restaurant) return;
+    setQrUploading(true);
+    setQrError("");
+    try {
+      const updated = await api.del<Restaurant>("/api/admin/settings/payment-qr");
+      setRestaurant(updated);
+    } catch (err) {
+      setQrError(err instanceof ApiRequestError ? err.message : "Failed to remove QR code");
+    } finally {
+      setQrUploading(false);
+    }
+  }
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -154,6 +190,65 @@ export default function SettingsPage() {
                   onChange={(e) => setRestaurant({ ...restaurant, invoice_prefix: e.target.value })}
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="border-t border-gray-100 pt-4">
+            <h3 className="mb-3 text-sm font-semibold text-gray-900">Payment QR code</h3>
+            <p className="mb-3 text-xs text-gray-400">
+              Upload a photo of your restaurant's own UPI/PhonePe/Paytm/Google Pay QR code. Guests will
+              see it on the bill in the customer app and can scan it with their own payment app to pay you
+              directly — no payment gateway or transaction fees involved.
+            </p>
+            {qrError && <ErrorBanner message={qrError} />}
+            <div className="flex items-center gap-4">
+              {restaurant.payment_qr_url ? (
+                <img
+                  src={api.uploadUrl(restaurant.payment_qr_url)}
+                  alt="Payment QR code"
+                  className="h-28 w-28 rounded-lg border border-gray-200 object-contain"
+                />
+              ) : (
+                <div className="flex h-28 w-28 items-center justify-center rounded-lg border border-dashed border-gray-300 text-center text-[11px] text-gray-400">
+                  No QR code yet
+                </div>
+              )}
+              {!readOnly && (
+                <div className="flex flex-col gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={onPickQr}
+                  />
+                  <Button type="button" onClick={() => fileInputRef.current?.click()} loading={qrUploading}>
+                    {restaurant.payment_qr_url ? "Replace QR code" : "Upload QR code"}
+                  </Button>
+                  {restaurant.payment_qr_url && (
+                    <button
+                      type="button"
+                      onClick={removeQr}
+                      disabled={qrUploading}
+                      className="text-xs font-medium text-red-600 hover:underline disabled:opacity-50"
+                    >
+                      Remove QR code
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="mt-4">
+              <Label>UPI ID (optional)</Label>
+              <Input
+                value={restaurant.upi_id || ""}
+                disabled={readOnly}
+                placeholder="restaurant@upi"
+                onChange={(e) => setRestaurant({ ...restaurant, upi_id: e.target.value })}
+              />
+              <p className="mt-1 text-[11px] text-gray-400">
+                Shown alongside the QR code for guests who'd rather type it in manually.
+              </p>
             </div>
           </div>
 

@@ -38,6 +38,8 @@ export interface Restaurant {
   gstin?: string | null;
   fssai_number?: string | null;
   invoice_prefix?: string;
+  payment_qr_url?: string | null;
+  upi_id?: string | null;
 }
 
 export interface RestaurantTable {
